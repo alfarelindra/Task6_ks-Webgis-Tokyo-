@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Tokyo POI Explorer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
+  <style>
+    :root {
+      --bg: #07080f;
+      --panel: rgba(10,12,28,0.85);
+      --border: rgba(0,212,255,0.15);
+      --neon-blue: #00d4ff;
+      --neon-pink: #ff6b9d;
+      --neon-purple: #bf5fff;
+      --text: #e0e8ff;
+      --muted: #6b7a9e;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── LOADING ── */
+    #loading {
+      position: fixed; inset: 0; z-index: 9999;
+      background: radial-gradient(ellipse at center, #0d1030 0%, #07080f 70%);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 20px;
+    }
+    #loading.hidden { display: none; }
+    .load-title {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 2rem; font-weight: 900;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      letter-spacing: 4px;
+      animation: pulse 2s ease-in-out infinite;
+    }
+    .load-jp { font-size: 0.8rem; color: var(--muted); letter-spacing: 6px; }
+    #progress-track {
+      width: 320px; height: 3px;
+      background: rgba(255,255,255,0.06);
+      border-radius: 99px; overflow: hidden;
+    }
+    #progress-bar {
+      height: 100%; width: 0;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink));
+      border-radius: 99px;
+      transition: width 0.4s ease;
+      box-shadow: 0 0 12px var(--neon-blue);
+    }
+    #loading-msg { font-size: 0.75rem; color: var(--muted); letter-spacing: 1px; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
+
+    /* ── TOPBAR ── */
+    #topbar {
+      position: relative; z-index: 100;
+      background: rgba(7,8,15,0.95);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(20px);
+      display: flex; align-items: center; gap: 16px;
+      padding: 10px 20px;
+      flex-shrink: 0;
+    }
+    .brand {
+      font-family: 'Orbitron', sans-serif;
+      font-size: 1rem; font-weight: 900; letter-spacing: 3px;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      white-space: nowrap;
+    }
+    .brand-jp { font-size: 0.65rem; color: var(--muted); letter-spacing: 3px; margin-left: -2px; }
+    .brand-wrap { display: flex; flex-direction: column; }
+
+    .divider { width: 1px; height: 32px; background: var(--border); }
+
+    #search-wrap {
+      position: relative; flex: 1; max-width: 280px;
+    }
+    #search-wrap svg {
+      position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+      width: 14px; height: 14px; color: var(--muted);
+    }
+    #search {
+      width: 100%; padding: 8px 12px 8px 36px;
+      background: rgba(0,212,255,0.05);
+      border: 1px solid var(--border);
+      border-radius: 99px; color: var(--text);
+      font-size: 0.82rem; font-family: 'Inter', sans-serif;
+      outline: none; transition: border-color 0.3s, box-shadow 0.3s;
+    }
+    #search:focus {
+      border-color: var(--neon-blue);
+      box-shadow: 0 0 0 3px rgba(0,212,255,0.12);
+    }
+    #search::placeholder { color: var(--muted); }
+
+    /* category pills */
+    #cat-pills { display: flex; gap: 6px; flex-wrap: nowrap; }
+    .pill {
+      padding: 5px 12px; border-radius: 99px; font-size: 0.72rem; font-weight: 600;
+      border: 1px solid transparent; cursor: pointer;
+      transition: all 0.25s; letter-spacing: 0.5px;
+      background: rgba(255,255,255,0.04);
+      color: var(--muted);
+      border-color: rgba(255,255,255,0.08);
+    }
+    .pill:hover { color: var(--text); border-color: rgba(255,255,255,0.2); }
+    .pill.active { color: #fff; border-color: transparent; }
+    .pill[data-cat="all"].active  { background: rgba(255,255,255,0.12); color:#fff; border-color:rgba(255,255,255,0.25); }
+    .pill[data-cat="amenity"].active  { background: rgba(52,152,219,0.25); border-color:#3498db; color:#7ec8f7; }
+    .pill[data-cat="shop"].active     { background: rgba(46,204,113,0.25); border-color:#2ecc71; color:#7ef7b0; }
+    .pill[data-cat="tourism"].active  { background: rgba(230,126,34,0.25); border-color:#e67e22; color:#f7b97e; }
+    .pill[data-cat="railway"].active  { background: rgba(231,76,60,0.25);  border-color:#e74c3c; color:#f78d83; }
+    .pill[data-cat="highway"].active  { background: rgba(155,89,182,0.25); border-color:#9b59b6; color:#d09ff7; }
+    .pill[data-cat="building"].active { background: rgba(233,30,99,0.25);  border-color:#e91e63; color:#f77eb4; }
+
+    #stat {
+      margin-left: auto; font-size: 0.72rem; color: var(--muted);
+      white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    #stat strong { color: var(--neon-blue); }
+
+    /* ── MAIN AREA ── */
+    #main { flex: 1; position: relative; overflow: hidden; }
+    #map { position: absolute; inset: 0; }
+
+    /* ── LEGEND CARD ── */
+    #legend {
+      position: absolute; bottom: 28px; left: 16px; z-index: 500;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      backdrop-filter: blur(20px);
+      min-width: 140px;
+    }
+    #legend h4 {
+      font-size: 0.65rem; letter-spacing: 2px; text-transform: uppercase;
+      color: var(--muted); margin-bottom: 10px;
+    }
+    .leg-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 0.72rem; }
+    .leg-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+
+    /* ── ATTRIBUTION OVERRIDE ── */
+    .leaflet-control-attribution {
+      background: rgba(7,8,15,0.8) !important;
+      color: var(--muted) !important;
+      font-size: 0.65rem !important;
+      border-radius: 6px 0 0 0 !important;
+    }
+    .leaflet-control-attribution a { color: var(--neon-blue) !important; }
+    .leaflet-control-zoom {
+      border: 1px solid var(--border) !important;
+      border-radius: var(--radius) !important;
+      overflow: hidden;
+    }
+    .leaflet-control-zoom a {
+      background: var(--panel) !important;
+      color: var(--text) !important;
+      border-color: var(--border) !important;
+    }
+    .leaflet-control-zoom a:hover { background: rgba(0,212,255,0.1) !important; }
+
+    /* cluster override */
+    .marker-cluster-small, .marker-cluster-medium, .marker-cluster-large {
+      background-color: rgba(0,212,255,0.15) !important;
+    }
+    .marker-cluster-small div, .marker-cluster-medium div, .marker-cluster-large div {
+      background-color: rgba(0,212,255,0.35) !important;
+      color: #fff !important;
+      font-weight: 700;
+      font-family: 'Inter', sans-serif;
+    }
+
+    /* ── POPUP ── */
+    .leaflet-popup-content-wrapper {
+      background: rgba(10,12,28,0.97) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: var(--radius) !important;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 0 1px rgba(0,212,255,0.08) !important;
+      backdrop-filter: blur(20px);
+      color: var(--text) !important;
+    }
+    .leaflet-popup-tip { background: rgba(10,12,28,0.97) !important; }
+    .popup-name {
+      font-weight: 700; font-size: 0.88rem;
+      background: linear-gradient(90deg, var(--neon-blue), var(--neon-pink));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      margin-bottom: 8px;
+    }
+    .popup-badge {
+      display: inline-block; padding: 2px 8px;
+      border-radius: 99px; font-size: 0.68rem; font-weight: 600;
+      background: rgba(0,212,255,0.12); border: 1px solid rgba(0,212,255,0.25);
+      color: var(--neon-blue); margin-bottom: 6px;
+    }
+    .popup-row { font-size: 0.75rem; color: var(--muted); margin-bottom: 3px; }
+    .popup-row span { color: var(--text); font-weight: 500; }
+    .popup-link {
+      display: inline-flex; align-items: center; gap: 4px;
+      margin-top: 6px; font-size: 0.72rem;
+      color: var(--neon-blue); text-decoration: none;
+      border: 1px solid rgba(0,212,255,0.2); border-radius: 6px;
+      padding: 3px 8px; transition: all 0.2s;
+    }
+    .popup-link:hover { background: rgba(0,212,255,0.1); }
+
+    /* ── SCAN LINE OVERLAY ── */
+    #scanline {
+      position: absolute; inset: 0; z-index: 1; pointer-events: none;
+      background: repeating-linear-gradient(
+        0deg, transparent, transparent 2px,
+        rgba(0,0,0,0.015) 2px, rgba(0,0,0,0.015) 4px
+      );
+    }
+  </style>
+</head>
+<body>
+
+<!-- LOADING -->
+<div id="loading">
+  <div class="load-title">TOKYO POI</div>
+  <div class="load-jp">東京 探索システム</div>
+  <div id="progress-track"><div id="progress-bar"></div></div>
+  <div id="loading-msg">Initializing…</div>
+</div>
+
+<!-- TOPBAR -->
+<div id="topbar">
+  <div class="brand-wrap">
+    <div class="brand">TOKYO POI</div>
+    <div class="brand-jp">東京探索</div>
+  </div>
+
+  <div class="divider"></div>
+
+  <div id="search-wrap">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+    </svg>
+    <input id="search" type="text" placeholder="Search POI name…"/>
+  </div>
+
+  <div id="cat-pills">
+    <button class="pill active" data-cat="all">All</button>
+    <button class="pill" data-cat="amenity">Amenity</button>
+    <button class="pill" data-cat="shop">Shop</button>
+    <button class="pill" data-cat="tourism">Tourism</button>
+    <button class="pill" data-cat="railway">Railway</button>
+    <button class="pill" data-cat="highway">Highway</button>
+    <button class="pill" data-cat="building">Building</button>
+  </div>
+
+  <div id="stat">Loading…</div>
+</div>
+
+<!-- MAIN -->
+<div id="main">
+  <div id="scanline"></div>
+  <div id="map"></div>
+
+  <!-- LEGEND -->
+  <div id="legend">
+    <h4>Legend</h4>
+    <div class="leg-row"><div class="leg-dot" style="background:#3498db"></div>Amenity</div>
+    <div class="leg-row"><div class="leg-dot" style="background:#2ecc71"></div>Shop</div>
+    <div class="leg-row"><div class="leg-dot" style="background:#e67e22"></div>Tourism</div>
+    <div class="leg-row"><div class="leg-dot" style="background:#e74c3c"></div>Railway</div>
+    <div class="leg-row"><div class="leg-dot" style="background:#9b59b6"></div>Highway</div>
+    <div class="leg-row"><div class="leg-dot" style="background:#e91e63"></div>Building</div>
+    <div class="leg-row"><div class="leg-dot" style="background:#95a5a6"></div>Other</div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script>
+  const COLORS = {
+    amenity:'#3498db', shop:'#2ecc71', tourism:'#e67e22',
+    railway:'#e74c3c', highway:'#9b59b6', building:'#e91e63', other:'#95a5a6'
+  };
+
+  // Dark tile layer
+  const map = L.map('map', { zoomControl: true }).setView([35.6762, 139.6503], 11);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '© <a href="https://openstreetmap.org">OSM</a> © <a href="https://carto.com">CARTO</a>',
+    maxZoom: 19
+  }).addTo(map);
+
+  let allMarkers = [];
+  let clusterGroup = L.markerClusterGroup({ chunkedLoading: true, chunkSize: 3000 });
+  map.addLayer(clusterGroup);
+
+  let activeCat = '';
+
+  function getCategory(p) {
+    for (const k of ['amenity','shop','tourism','railway','highway','building'])
+      if (p[k] && p[k] !== 'null') return { key: k, val: p[k] };
+    return { key: 'other', val: 'other' };
+  }
+
+  function setProgress(pct, msg) {
+    document.getElementById('progress-bar').style.width = pct + '%';
+    document.getElementById('loading-msg').textContent = msg;
+  }
+
+  function applyFilters() {
+    const q = document.getElementById('search').value.trim().toLowerCase();
+    clusterGroup.clearLayers();
+    const filtered = allMarkers.filter(m => {
+      if (activeCat && m._catKey !== activeCat) return false;
+      if (q) {
+        const name = (m._name || '').toLowerCase();
+        if (!name.includes(q) && !m._catVal.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+    clusterGroup.addLayers(filtered);
+    const total = allMarkers.length;
+    const shown = filtered.length;
+    document.getElementById('stat').innerHTML =
+      `<strong>${shown.toLocaleString()}</strong> / ${total.toLocaleString()} POI`;
+  }
+
+  // Pill click
+  document.querySelectorAll('.pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      activeCat = btn.dataset.cat === 'all' ? '' : btn.dataset.cat;
+      applyFilters();
+    });
+  });
+
+  let searchTimer;
+  document.getElementById('search').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(applyFilters, 300);
+  });
+
+  async function loadData() {
+    setProgress(5, 'Downloading GeoJSON (101 MB)…');
+
+    try {
+      const b = await fetch('clipping_boundary.geojson');
+      const bj = await b.json();
+      L.geoJSON(bj, { style: { color:'#00d4ff', weight:1.5, fill:false, dashArray:'6 4', opacity:0.4 } }).addTo(map);
+    } catch(e) {}
+
+    const response = await fetch('Task6_Alfarel_Indra_Tokyo.geojson');
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '', received = 0;
+    const total = 101288767;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      buffer += decoder.decode(value, { stream: true });
+      setProgress(5 + Math.round(received / total * 60),
+        `Downloading… ${Math.round(received / total * 100)}%`);
+    }
+
+    setProgress(68, 'Parsing JSON…');
+    const json = JSON.parse(buffer);
+    const features = json.features || [];
+
+    setProgress(80, `Building ${features.length.toLocaleString()} markers…`);
+
+    const markers = [];
+    for (const f of features) {
+      if (!f.geometry || f.geometry.type !== 'Point') continue;
+      const [lng, lat] = f.geometry.coordinates;
+      const p = f.properties || {};
+      const cat = getCategory(p);
+      const color = COLORS[cat.key] || COLORS.other;
+      const name = p.name || '(Unnamed)';
+
+      const marker = L.circleMarker([lat, lng], {
+        radius: 5, fillColor: color, color: 'rgba(0,0,0,0.3)',
+        weight: 0.5, fillOpacity: 0.9
+      });
+
+      marker._catKey = cat.key;
+      marker._catVal = cat.val;
+      marker._name   = name;
+
+      let popup = `<div class="popup-name">${name}</div>`;
+      popup += `<div class="popup-badge">${cat.key} · ${cat.val}</div>`;
+      if (p.operator && p.operator !== 'null')
+        popup += `<div class="popup-row">Operator: <span>${p.operator}</span></div>`;
+      if (p.opening_hours && p.opening_hours !== 'null')
+        popup += `<div class="popup-row">Hours: <span>${p.opening_hours}</span></div>`;
+      if (p.osm_id)
+        popup += `<a class="popup-link" href="https://www.openstreetmap.org/node/${p.osm_id}" target="_blank">View on OSM ↗</a>`;
+
+      marker.bindPopup(popup, { maxWidth: 240 });
+      markers.push(marker);
+    }
+
+    allMarkers = markers;
+    clusterGroup.addLayers(markers);
+    document.getElementById('stat').innerHTML =
+      `<strong>${markers.length.toLocaleString()}</strong> POI loaded`;
+    setProgress(100, 'Ready!');
+    document.getElementById('loading').classList.add('hidden');
+  }
+
+  loadData().catch(e => {
+    document.getElementById('loading-msg').textContent = 'Error: ' + e.message;
+  });
+</script>
+</body>
+</html>
